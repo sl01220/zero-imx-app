@@ -45,8 +45,44 @@ inline uint32_t dim_rgb(uint32_t c, double a) {        // a colour at `a` over b
 }
 inline uint32_t ihash(uint32_t a) { a ^= a >> 16; a *= 0x7feb352d; a ^= a >> 15; a *= 0x846ca68b; a ^= a >> 16; return a; }
 
+// v1.11 message reactions as 16x12 pixel emoji (the fonts have no emoji): rx_heart rx_like rx_laugh
+// rx_celebrate rx_wow. Original drawings, still (no animation).
+inline bool draw_reaction_icon(const IconPainter& P, const std::string& id) {
+    auto rows = [&](const char* const* shape, int n, int ox, int oy, uint32_t c) {
+        for (int y = 0; y < n; ++y) for (int x = 0; shape[y][x]; ++x) if (shape[y][x] == '1') P.px(ox + x, oy + y, c);
+    };
+    const uint32_t face = 0xffc83d, ink = 0x3a2a00;
+    if (id == "rx_heart") {
+        static const char* const sh[] = {"01100110", "11111111", "11111111", "11111111", "01111110", "00111100", "00011000"};
+        rows(sh, 7, 4, 2, 0xff3b5c);
+        P.px(5, 3, 0xffb3c1);
+    } else if (id == "rx_like") {
+        static const char* const sh[] = {"0001100", "0001100", "0011000", "1111111", "1111111", "1111110", "1111110", "1111100"};
+        rows(sh, 8, 5, 2, face);
+        P.rect(2, 5, 2, 5, 0x4a90e2);                      // the cuff
+        P.line(8, 6, 11, 6, ink); P.line(8, 8, 11, 8, ink);
+    } else if (id == "rx_laugh" || id == "rx_wow") {
+        P.disc(8, 6, 5, face);
+        if (id == "rx_laugh") {
+            P.line(5, 4, 6, 5, ink); P.line(6, 5, 7, 4, ink); P.line(9, 4, 10, 5, ink); P.line(10, 5, 11, 4, ink);
+            P.rect(5, 7, 6, 2, ink); P.rect(6, 9, 4, 1, ink); P.rect(6, 8, 4, 1, 0xff6b81);
+        } else {
+            P.rect(6, 4, 1, 2, ink); P.rect(10, 4, 1, 2, ink);
+            P.rect(7, 7, 3, 3, ink); P.px(8, 8, 0x7a4a00);
+        }
+    } else if (id == "rx_celebrate") {
+        P.line(3, 11, 7, 4, 0xffc83d); P.line(4, 11, 8, 5, 0xffa000); P.line(3, 10, 8, 7, 0xffa000);   // the cone
+        P.px(10, 2, 0xff3b5c); P.px(12, 4, 0x3fb950); P.px(9, 5, 0x4a90e2); P.px(13, 7, 0xff3b5c);
+        P.px(11, 9, 0xffc83d); P.px(7, 1, 0x9b4dff); P.px(14, 2, 0x4a90e2); P.line(10, 7, 12, 6, 0x9b4dff);
+    } else {
+        return false;
+    }
+    return true;
+}
+
 // draws icon `id` at time t (ms since it appeared); returns false for an id that has no icon
 inline bool draw_drop_icon(const IconPainter& P, const std::string& id, double t) {
+    if (id.compare(0, 3, "rx_") == 0) return draw_reaction_icon(P, id);
     const int ft = static_cast<int>(t);
     auto rows = [&](const char* const* shape, int n, int ox, int oy, uint32_t c) {
         for (int y = 0; y < n; ++y) for (int x = 0; shape[y][x]; ++x) if (shape[y][x] == '1') P.px(ox + x, oy + y, c);

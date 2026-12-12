@@ -955,6 +955,28 @@ lv_obj_t* tag_obj(lv_obj_t* parent, const TagLook& t, int32_t x, int32_t y, Fx f
     if (fx != FxNone) g_fx_tags.push_back(o);
     return o;
 }
+// a still 16x12 pixel emoji (s = scale)
+lv_obj_t* emoji_obj(lv_obj_t* parent, const char* id, int32_t x, int32_t y, int32_t s = 1) {
+    lv_obj_t* o = plain(parent);
+    lv_obj_set_pos(o, x, y);
+    lv_obj_set_size(o, 16 * s, 12 * s);
+    lv_obj_set_user_data(o, const_cast<char*>(id));
+    lv_obj_add_event_cb(o, [](lv_event_t* e) {
+        auto* self = static_cast<lv_obj_t*>(lv_event_get_target(e));
+        lv_area_t a;
+        lv_obj_get_coords(self, &a);
+        draw_icon(lv_event_get_layer(e), static_cast<const char*>(lv_obj_get_user_data(self)), a.x1, a.y1,
+                  std::max<int32_t>(1, (a.y2 - a.y1 + 1) / 12), 0.0);
+    }, LV_EVENT_DRAW_MAIN, nullptr);
+    return o;
+}
+const char* const kReactIds[] = {"heart", "like", "laugh", "celebrate", "wow"};
+const char* const kReactIcons[] = {"rx_heart", "rx_like", "rx_laugh", "rx_celebrate", "rx_wow"};
+const char* react_icon(const std::string& r) {
+    for (int i = 0; i < 5; ++i) if (r == kReactIds[i]) return kReactIcons[i];
+    return nullptr;
+}
+
 // Called every tick. Nothing is rebuilt: a badge whose effect has moved on is marked to be drawn
 // again (LVGL skips the ones that are off screen), and one that stands still costs a comparison.
 void tick_tags() {
@@ -1240,15 +1262,26 @@ void ImxUI::open_help() {
         lv_obj_set_style_border_width(help_, 1, 0);
         lv_obj_set_style_border_color(help_, C(kFaint), 0);
         label(help_, "CONTROLS", f_.small, kWhite, 12, 8);
-        label(help_, "any key closes", f_.small, kFaint, 200, 8);
+        lv_obj_t* hn = label(help_, "N never show again", f_.small, kFaint, 0, 8);
+        lv_obj_set_x(hn, 304 - 12 - text_width(hn));
         static const char* const rows[][2] = {
             {"Z C", "Photos"}, {"X", "Details"}, {"OK", "Zoom"}, {"G", "Grid"}, {"U", "Their page"}, {"L", "Like"},
             {"K", "Comments"}, {"P", "Take a photo"}, {"M", "Menu"}, {"R", "Report"}, {"D", "Delete mine"}, {"ESC", "Hold: quit"}};
         for (int i = 0; i < 12; ++i) {
-            const int32_t x = i % 2 ? 160 : 12, y = 30 + (i / 2) * 20;
+            const int32_t x = i % 2 ? 160 : 12, y = 28 + (i / 2) * 17;
             lv_obj_t* cap = text_pill(help_, rows[i][0], f_.small, kWhite, kInk, x, y, 16, 5);
             lv_obj_update_layout(cap);
             label(help_, rows[i][1], f_.small, kGrey, x + lv_obj_get_width(cap) + 6, y + 1);
+        }
+        // messages: the typing box first, UP / DOWN pick a message, OK on one reacts
+        label(help_, "CHAT", f_.small, kWhite, 12, 132);
+        static const char* const chat[][2] = {{"UP", "Pick"}, {"OK", "React"}, {"TAB", "Report"}};
+        int32_t cx = 52;
+        for (const auto& c : chat) {
+            lv_obj_t* cap = text_pill(help_, c[0], f_.small, kWhite, kInk, cx, 131, 16, 5);
+            lv_obj_update_layout(cap);
+            lv_obj_t* l = label(help_, c[1], f_.small, kGrey, cx + lv_obj_get_width(cap) + 4, 132);
+            cx += lv_obj_get_width(cap) + 4 + text_width(l) + 8;
         }
     }
     lv_obj_remove_flag(help_, LV_OBJ_FLAG_HIDDEN);
@@ -2034,7 +2067,9 @@ void ImxUI::render_entry() {
         if (!chat_can_send_) shown = chat_blocked_ ? "You have blocked them" : chat_dead_ ? kNoV13 : "They need to follow you first";
         else if (entry_.empty()) shown = "_";
         lv_label_set_text(entry_lbl_, shown.c_str());
-        lv_obj_set_style_text_color(entry_lbl_, C(chat_can_send_ ? kWhite : kGrey), 0);
+        if (chat_sel_ && chat_can_send_) shown = entry_.empty() ? "Type here: DOWN" : entry_.substr(entry_.size() > 36 ? entry_.size() - 36 : 0);
+        lv_label_set_text(entry_lbl_, shown.c_str());
+        lv_obj_set_style_text_color(entry_lbl_, C(chat_can_send_ && !chat_sel_ ? kWhite : kGrey), 0);
         if (chat_count_) {
             char b[16];
             std::snprintf(b, sizeof b, "%d/%d", static_cast<int>(entry_.size()), static_cast<int>(kMaxMessage));
@@ -3315,7 +3350,7 @@ void ImxUI::open_chat(const Person& who, Scr back) {
     chat_back_ = back;
     msgs_.clear();
     entry_.clear();
-    reaction_mode_ = false; reaction_target_ = 0;
+    reaction_mode_ = false; reaction_target_ = 0; chat_sel_ = 0;
     chat_scroll_ = 0;
     chat_can_send_ = true;
     chat_blocked_ = chat_no_more_ = chat_dead_ = false;
@@ -3325,6 +3360,18 @@ void ImxUI::open_chat(const Person& who, Scr back) {
     show(Scr::Chat);
     api_->chat(who.handle, 0);
     chat_poll_at_ = lv_tick_get();
+}
+
+void ImxUI::chat_show_selected() {
+    std::vector<int> top, height;
+    const int total = chat_layout(top, height);
+    for (size_t i = 0; i < msgs_.size(); ++i) {
+        if (msgs_[i].id != chat_sel_) continue;
+        const int y = top[i] + chat_scroll_ - (total - kChatView);
+        if (y < 0) chat_scroll_ += -y;
+        else if (y + height[i] > kChatView) chat_scroll_ -= y + height[i] - kChatView;
+    }
+    chat_scroll_ = std::max(0, std::min(std::max(0, total - kChatView), chat_scroll_));
 }
 
 void ImxUI::sync_reactions() {
@@ -3384,16 +3431,15 @@ void ImxUI::render_chat() {
     }
     bool theirs = false;
     for (const auto& m : msgs_) theirs = theirs || !m.mine;
-    if (reaction_mode_) {
-        static const char* names[] = {"Heart", "Like", "Laugh", "Party", "Wow"};
-        std::string hint = std::string("React: ") + names[reaction_choice_] + "  OK";
-        lv_obj_t* h = label(chat_head_, hint.c_str(), f_.small, kWhite, 0, 2);
+    {
+        const MsgItem* sel = nullptr;
+        for (const auto& m : msgs_) if (m.id == chat_sel_) sel = &m;
+        const char* hint = reaction_mode_ ? "OK react  ESC close"
+                         : sel ? (sel->mine ? "OK react  ESC back" : "OK react  TAB report")
+                         : msgs_.empty() ? "" : "UP pick a message";
+        lv_obj_t* h = label(chat_head_, hint, f_.small, kFaint, 0, 2);
         lv_obj_set_x(h, 316 - 4 - text_width(h));
-    }
-
-    if (!reaction_mode_) {
-        lv_obj_t* h = label(chat_head_, theirs ? "TAB report S-TAB react" : "S-TAB react", f_.small, kFaint, 0, 2);
-        lv_obj_set_x(h, 316 - 4 - text_width(h));
+        (void)theirs;
     }
     if (msgs_.empty()) {
         const std::string say = chat_loading_ ? "Loading..." : !chat_note_.empty() ? chat_note_
@@ -3414,19 +3460,40 @@ void ImxUI::render_chat() {
         const auto lines = wrap(m.text, kChatCols);
         size_t longest = 1;
         for (const auto& l : lines) longest = std::max(longest, l.size());
-        const std::string reactions = (!m.my_reaction.empty() || !m.their_reaction.empty())
-            ? "Me:" + (m.my_reaction.empty() ? "-" : m.my_reaction) + " Them:" + (m.their_reaction.empty() ? "-" : m.their_reaction) : "";
-        const int32_t w = std::min<int32_t>(312, static_cast<int32_t>(std::max(longest, reactions.size())) * 8 + 14);
-        lv_obj_t* b = pill(chat_box_, m.mine ? 316 - w : 4, y, w, height[i], m.mine ? kWhite : kDark, 7);
-        if ((confirming && m.id == report_id_) || (reaction_mode_ && m.id == reaction_target_)) {       // the one about to be reported
-            lv_obj_set_style_border_color(b, C(m.mine ? kInk : kWhite), 0);
-            lv_obj_set_style_border_width(b, 2, 0);
+        // reactions: their emoji, then yours (marked by a small dot under it)
+        const char* their_ic = react_icon(m.their_reaction);
+        const char* my_ic = react_icon(m.my_reaction);
+        const int n_ic = (their_ic ? 1 : 0) + (my_ic ? 1 : 0);
+        const int32_t w = std::min<int32_t>(312, std::max<int32_t>(static_cast<int32_t>(longest) * 8 + 14, n_ic * 20 + 12));
+        const int32_t bx = m.mine ? 316 - w : 4;
+        if ((confirming && m.id == report_id_) || m.id == chat_sel_) {       // the selected one: a white ring around it
+            pill(chat_box_, bx - 4, y - 4, w + 8, height[i] + 8, kWhite, 11);
+            pill(chat_box_, bx - 2, y - 2, w + 4, height[i] + 4, kBg, 9);
         }
+        pill(chat_box_, bx, y, w, height[i], m.mine ? kWhite : kDark, 7);
         for (size_t k = 0; k < lines.size(); ++k)
             label(chat_box_, lines[k].c_str(), f_.small, m.mine ? kInk : kWhite, (m.mine ? 316 - w : 4) + 7, y + 2 + static_cast<int32_t>(k) * kChatLine);
-        if (!reactions.empty())
-            label(chat_box_, reactions.c_str(), f_.small, m.mine ? kInk : kWhite,
-                  (m.mine ? 316 - w : 4) + 7, y + height[i] - kChatLine - 4);
+        if (n_ic) {
+            int32_t ix = (m.mine ? 316 - w : 4) + 7;
+            const int32_t iy = y + height[i] - kChatLine - 2;
+            if (their_ic) { emoji_obj(chat_box_, their_ic, ix, iy); ix += 20; }
+            if (my_ic) {
+                emoji_obj(chat_box_, my_ic, ix, iy);
+                pill(chat_box_, ix + 6, iy + 13, 4, 2, m.mine ? kInk : kWhite);   // "yours"
+            }
+        }
+    }
+    if (reaction_mode_) {                                  // the emoji popup, over the talk's bottom
+        const int32_t pw = 5 * 40 + 12, px = (320 - pw) / 2, py = kChatView - 40;
+        pill(chat_box_, px, py, pw, 38, kDark, 19);
+        std::string mine;
+        for (const auto& m : msgs_) if (m.id == reaction_target_) mine = m.my_reaction;
+        for (int k = 0; k < 5; ++k) {
+            const int32_t cx = px + 6 + k * 40;
+            if (k == reaction_choice_) pill(chat_box_, cx, py + 3, 40, 32, kWhite, 16);
+            else if (mine == kReactIds[k]) pill(chat_box_, cx + 16, py + 31, 8, 2, kWhite);   // the one you gave
+            emoji_obj(chat_box_, kReactIcons[k], cx + 4, py + 7, 2);
+        }
     }
     if (total > kChatView) {                                // where in the talk this is
         const int32_t th = std::max<int32_t>(10, kChatView * kChatView / total);
@@ -3524,7 +3591,15 @@ bool ImxUI::handle_key(uint32_t key, bool long_pressed) {
         return true;
     }
     if (report_open_) { report_key(key); return true; }
-    if (help_open_) { close_help(); return true; }          // any key closes the controls card
+    if (help_open_) {                                        // any key closes the controls card; N: for good
+        if (key == 'n' || key == 'N') {
+            const char* home = std::getenv("HOME");
+            if (FILE* f = std::fopen((std::string(home ? home : "/tmp") + "/.config/zero-imx/no-controls").c_str(), "w")) std::fclose(f);
+            toast("Controls won't open at start. Any unused key in the feed shows them.", 3000);
+        }
+        close_help();
+        return true;
+    }
     if (key == LV_KEY_ESC && (scr_ == Scr::Feed || scr_ == Scr::Grid || scr_ == Scr::Welcome) && !detail_open_) quit_hint(true);
     switch (scr_) {
         case Scr::Welcome:
@@ -4045,57 +4120,73 @@ bool ImxUI::handle_key(uint32_t key, bool long_pressed) {
             break;
         }
         case Scr::Chat:
-            // Shift+Tab enters reaction mode without consuming text entry or Tab's report action.
+            // The typing box is the default. UP / DOWN walk through the messages (DOWN past the newest
+            // is the box again); OK on a message opens the emoji popup, TAB reports one of theirs.
             if (reaction_mode_) {
-                if (key == LV_KEY_ESC || key == velvet::kKeyBackTab) reaction_mode_ = false;
-                else if (is_left(key) || is_right(key)) reaction_choice_ = (reaction_choice_ + (is_left(key) ? 4 : 1)) % 5;
-                else if (is_up(key) || is_down(key)) {
-                    int index = -1;
-                    for (size_t i = 0; i < msgs_.size(); ++i) if (msgs_[i].id == reaction_target_) index = static_cast<int>(i);
-                    const int next = index + (is_up(key) ? -1 : 1);
-                    if (next >= 0 && next < static_cast<int>(msgs_.size()) && msgs_[next].id < kSendingId) {
-                        reaction_target_ = msgs_[next].id;
-                        std::vector<int> top, height;
-                        const int total = chat_layout(top, height);
-                        const int y = top[next] + chat_scroll_ - (total - kChatView);
-                        if (y < 0) chat_scroll_ += -y;
-                        else if (y + height[next] > kChatView) chat_scroll_ -= y + height[next] - kChatView;
-                        chat_scroll_ = std::max(0, std::min(std::max(0, total - kChatView), chat_scroll_));
+                if (key == LV_KEY_ESC) reaction_mode_ = false;
+                else if (key == LV_KEY_LEFT || key == LV_KEY_RIGHT || is_left(key) || is_right(key)) {
+                    reaction_choice_ = (reaction_choice_ + ((key == LV_KEY_LEFT || is_left(key)) ? 4 : 1)) % 5;
+                    sound_->play(Sfx::Move);
+                }
+                else if (is_enter(key) && !api_->busy(Req::React)) {
+                    std::string value = kReactIds[reaction_choice_];
+                    for (auto& m : msgs_) if (m.id == reaction_target_) {
+                        if (m.my_reaction == value) value.clear();     // the same one again takes it back
+                        m.my_reaction = value;                         // shown at once; the answer confirms
                     }
-                } else if (is_enter(key) && !api_->busy(Req::React)) {
-                    static const char* ids[] = {"heart", "like", "laugh", "celebrate", "wow"};
-                    std::string value = ids[reaction_choice_];
-                    for (const auto& m : msgs_) if (m.id == reaction_target_ && m.my_reaction == value) value.clear();
-                    api_->react(reaction_target_, value); reaction_mode_ = false;
+                    api_->react(reaction_target_, value);
+                    reaction_mode_ = false;
                 }
                 render_chat();
                 break;
             }
-            if (key == velvet::kKeyBackTab) {
-                reaction_target_ = 0;
-                std::vector<int> top, height;
-                const int total = chat_layout(top, height), shift = chat_scroll_ - (total - kChatView);
-                for (size_t i = msgs_.size(); i-- > 0;) {
-                    if (msgs_[i].id > 0 && msgs_[i].id < kSendingId && top[i] + shift < kChatView && top[i] + height[i] + shift > 0) { reaction_target_ = msgs_[i].id; break; }
+            if (chat_sel_) {
+                int index = -1;
+                for (size_t i = 0; i < msgs_.size(); ++i) if (msgs_[i].id == chat_sel_) index = static_cast<int>(i);
+                if (index < 0) { chat_sel_ = 0; render_chat(); render_entry(); }
+                else if (key == LV_KEY_ESC) { chat_sel_ = 0; chat_scroll_ = 0; render_chat(); render_entry(); break; }
+                else if (key == LV_KEY_UP) {
+                    if (index > 0) { chat_sel_ = msgs_[index - 1].id; sound_->play(Sfx::Move); }
+                    else if (!chat_no_more_ && !api_->busy(Req::Chat)) api_->chat(chat_with_.handle, msgs_.front().id);   // older ones
+                    chat_show_selected(); render_chat();
+                    break;
                 }
-                if (reaction_target_) { reaction_choice_ = 0; reaction_mode_ = true; render_chat(); }
-                else toast("No message to react to");
-                break;
+                else if (key == LV_KEY_DOWN) {
+                    int next = index + 1;
+                    while (next < static_cast<int>(msgs_.size()) && msgs_[next].id >= kSendingId) ++next;
+                    chat_sel_ = next < static_cast<int>(msgs_.size()) ? msgs_[next].id : 0;
+                    if (!chat_sel_) chat_scroll_ = 0;
+                    sound_->play(Sfx::Move);
+                    chat_show_selected(); render_chat(); render_entry();
+                    break;
+                }
+                else if (is_enter(key)) {
+                    reaction_target_ = chat_sel_;
+                    reaction_choice_ = 0;
+                    for (int k = 0; k < 5; ++k) if (msgs_[index].my_reaction == kReactIds[k]) reaction_choice_ = k;
+                    reaction_mode_ = true;
+                    sound_->play(Sfx::Open);
+                    render_chat();
+                    break;
+                }
+                else if (is_tab(key)) {
+                    if (msgs_[index].mine) toast("That one is yours");
+                    else open_report(2, chat_sel_, "\"" + msgs_[index].text);
+                    break;
+                }
+                else if (key >= 32 && key < 127) { chat_sel_ = 0; chat_scroll_ = 0; render_chat(); }   // typing: back to the box
+                else break;
             }
-            // letters are text here: only the real arrow keys scroll, and TAB reports
             if (key == LV_KEY_ESC) {
                 entry_.clear();
                 if (chat_back_ == Scr::Profile) { show(Scr::Profile); api_->user(person_.handle); }
                 else open_chats();
             }
             else if (key == LV_KEY_UP) {
-                std::vector<int> top, height;
-                const int most = std::max(0, chat_layout(top, height) - kChatView);
-                if (chat_scroll_ >= most && !chat_no_more_ && !msgs_.empty() && !api_->busy(Req::Chat)) api_->chat(chat_with_.handle, msgs_.front().id);   // older ones
-                chat_scroll_ += kChatStep;
-                render_chat();
+                for (size_t i = msgs_.size(); i-- > 0;) if (msgs_[i].id > 0 && msgs_[i].id < kSendingId) { chat_sel_ = msgs_[i].id; break; }
+                if (chat_sel_) { sound_->play(Sfx::Move); chat_show_selected(); render_chat(); render_entry(); }
             }
-            else if (key == LV_KEY_DOWN) { chat_scroll_ -= kChatStep; render_chat(); }
+            else if (key == LV_KEY_DOWN) {}
             else if (is_tab(key)) {
                 const int id = chat_report_target();
                 std::string said;                      // the panel names the message by how it starts
@@ -4398,6 +4489,11 @@ void ImxUI::tick_cb(lv_timer_t* t) {
         tick_names();                                          // the flowing names move on
         self->tick_update();
         tick_tags();                                           // and the badges with an effect
+        // The report panel lies over the page. A chat or feed redraw adds rows (names, badges) after it,
+        // which LVGL draws on top: put the panel back in front whenever something was added after it.
+        if (self->report_ && self->page_ && lv_obj_get_parent(self->report_) == self->page_ &&
+            lv_obj_get_index(self->report_) != static_cast<int32_t>(lv_obj_get_child_count(self->page_)) - 1)
+            lv_obj_move_foreground(self->report_);
         if (g_bench.on) { g_bench.tick_us += us_since(t0); ++g_bench.ticks; }
     }
     if (self->scr_ == Scr::Egg && self->about_ && lv_tick_elaps(self->egg_at_) < 1600) lv_obj_invalidate(self->about_);
@@ -4447,6 +4543,11 @@ void ImxUI::tick_cb(lv_timer_t* t) {
     if (self->scr_ == Scr::Splash && lv_tick_get() >= self->splash_until_) {
         self->show(self->api_->signed_in() ? Scr::Feed : Scr::Welcome);
         if (self->scr_ == Scr::Feed) { self->want_pictures(); self->render_feed(); }
+        // the controls card at every start, until N on it says never again (not in screenshot runs)
+        const char* home = std::getenv("HOME");
+        if (self->scr_ == Scr::Feed && !std::getenv("IMX_SHOTS") &&
+            !std::filesystem::exists(std::string(home ? home : "/tmp") + "/.config/zero-imx/no-controls"))
+            self->open_help();
     }
     if (self->scr_ == Scr::About && self->about_) {       // the QR slides to its view's place
         const float want = self->about_view_ == 2 ? 320 - 8 - 132 : 18;

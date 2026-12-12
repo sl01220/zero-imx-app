@@ -321,9 +321,11 @@ private:
     bool chat_can_send_{true}, chat_blocked_{false}, chat_loading_{false}, chat_no_more_{false}, chat_dead_{false};
     std::string chat_note_;
     uint32_t chat_poll_at_{0};
-    bool reaction_mode_{false};
+    int chat_sel_{0};              // the selected message's id; 0 = the typing box (the default)
+    bool reaction_mode_{false};    // the emoji popup over the chat (OK on a selected message)
     int reaction_target_{0}, reaction_choice_{0};
     void sync_reactions();
+    void chat_show_selected();
     lv_obj_t* chat_box_{};
     lv_obj_t* chat_head_{};
     lv_obj_t* chat_count_{};
