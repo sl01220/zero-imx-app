@@ -17,7 +17,7 @@ Install it from the CardputerZero app store, or build it yourself (below).
 
 ## How it finds the server
 
-The server address isn't built in. The app reads it from [zero-imx-address](https://github.com/zedward856-spec/zero-imx-address) (`server.txt`), so the server can move without an app update. A package can also carry a fixed address in `/etc/zero-imx-server.conf` (`IMX_SERVER=<url>` when building). Your sign-in key is kept only in `~/.config/zero-imx/auth` (mode 0600).
+The server address isn't built in. The app reads it from [zero-imx-address](https://github.com/sl01220/zero-imx-address) (`server.txt`), so the server can move without an app update. A package can also carry a fixed address in `/etc/zero-imx-server.conf` (`IMX_SERVER=<url>` when building). Your sign-in key is kept only in `~/.config/zero-imx/auth` (mode 0600).
 
 ## Building
 
