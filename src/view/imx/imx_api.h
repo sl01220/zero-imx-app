@@ -12,7 +12,7 @@ namespace imx {
 
 enum class Req { Feed, Post, Image, Like, Comment, Report, Register, Upload, Guidelines, Me, Delete, Users, User, Follow, MeSet, Egg,
                  Chats, Chat, Send, MsgReport, Block, LoginApprove, DropInfo, DropOpen, AppInfo, Streak, FollowList, Reactions, React,
-                 LoginStart, LoginPoll, KeyCheck };
+                 LoginStart, LoginPoll, KeyCheck, Groups, GroupChat, GroupSend, GroupCreate, GroupLeave };
 
 struct Answer {
     Req kind{};
@@ -66,6 +66,12 @@ public:
     virtual void reactions(const std::string& handle, const std::string& ids) = 0;
     virtual void react(int id, const std::string& reaction) = 0;
     virtual void chats() = 0;                                               // everyone I have messages with
+    // v1.12 (API.md): group chats. Answers carry the group's id as text in `tag`.
+    virtual void groups() = 0;                                              // the groups I am in
+    virtual void group_chat(int id, int before) = 0;                        // id: `before` (0: the newest)
+    virtual void group_send(int id, const std::string& text) = 0;
+    virtual void group_create(const std::string& name, const std::vector<std::string>& members) = 0;
+    virtual void group_leave(int id) = 0;
     virtual void chat(const std::string& handle, int before) = 0;           // tag: the handle; id: `before` (0: the newest)
     virtual void send_message(const std::string& handle, const std::string& text) = 0;
     virtual void report_message(int id, const std::string& reason) = 0;

@@ -1,7 +1,7 @@
 {
   "app_name": "Zero IMX",
   "package_name": "zero-imx",
-  "version": "0.13.3",
+  "version": "0.14.0",
   "description": "Photos from CardputerZero cameras",
   "store": {
     "summary": "Photo network for CardputerZero: shoot, edit, post, follow and message.",
@@ -18,9 +18,9 @@
     ],
     "icon": "store/icon-256.png",
     "license": "MIT",
-    "source_repo": "https://github.com/zedward856-spec/zero-imx-app",
+    "source_repo": "https://github.com/sl01220/zero-imx-app",
     "author": {
-      "github": "zedward856-spec",
+      "github": "sl01220",
       "display_name": "sl01220"
     },
     "share_code": "ZIMX",

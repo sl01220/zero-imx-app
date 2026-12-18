@@ -242,6 +242,21 @@ public:
         push({Req::React, id, "POST", "/api/messages/" + std::to_string(id) + "/reaction", "{\"reaction\":\"" + reaction + "\"}", {}, {}, {}, {}});
     }
     void chats() override { push({Req::Chats, 0, "GET", "/api/messages", {}, {}, {}, {}, {}}); }
+    void groups() override { push({Req::Groups, 0, "GET", "/api/groups", {}, {}, {}, {}, {}}); }
+    void group_chat(int id, int before) override {
+        Job j{Req::GroupChat, before, "GET", "/api/groups/" + std::to_string(id) + "/messages?limit=50", {}, {}, std::to_string(id), {}, {}};
+        if (before > 0) j.path += "&before=" + std::to_string(before);
+        push(j);
+    }
+    void group_send(int id, const std::string& text) override {
+        push({Req::GroupSend, id, "POST", "/api/groups/" + std::to_string(id) + "/messages", "{\"text\":\"" + json_escape(text) + "\"}", {}, std::to_string(id), {}, {}});
+    }
+    void group_create(const std::string& name, const std::vector<std::string>& members) override {
+        std::string list;
+        for (const auto& m : members) list += (list.empty() ? "\"" : ",\"") + json_escape(m) + "\"";
+        push({Req::GroupCreate, 0, "POST", "/api/groups", "{\"name\":\"" + json_escape(name) + "\",\"members\":[" + list + "]}", {}, {}, {}, {}});
+    }
+    void group_leave(int id) override { push({Req::GroupLeave, id, "POST", "/api/groups/" + std::to_string(id) + "/leave", "{}", {}, {}, {}, {}}); }
     void chat(const std::string& handle, int before) override {
         Job j{Req::Chat, before, "GET", "/api/messages/" + pct(handle) + "?limit=50", {}, {}, handle, {}, {}};
         if (before > 0) j.path += "&before=" + std::to_string(before);
@@ -290,7 +305,7 @@ private:
     // Two lanes, each with its own thread: what the person sends (photos, comments, messages) goes
     // in the background on lane 1, so a photo taking a minute to upload never holds up the feed,
     // pictures and everything else on lane 0. Each lane keeps its own order.
-    static int lane_of(Req k) { return k == Req::Upload || k == Req::Comment || k == Req::Send ? 1 : 0; }
+    static int lane_of(Req k) { return k == Req::Upload || k == Req::Comment || k == Req::Send || k == Req::GroupSend ? 1 : 0; }
 
     void push(const Job& j) {
         {
@@ -451,7 +466,7 @@ private:
     bool checked_{false};          // the start-up pointer check is done (lanes wait for it)
     bool server_from_env_{false};  // ZERO_IMX_SERVER set: never move away from it
     static constexpr const char* kDefaultPointer =
-        "https://raw.githubusercontent.com/zedward856-spec/zero-imx-address/main/server.txt";
+        "https://raw.githubusercontent.com/sl01220/zero-imx-address/main/server.txt";
     Req running_kind_[2]{Req::Feed, Req::Feed};
     std::thread worker_, sender_;
 };

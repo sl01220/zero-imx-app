@@ -1031,6 +1031,7 @@ constexpr int kGridCols = 3, kGridRows = 2, kGridPage = kGridCols * kGridRows, k
 constexpr int kChatCols = 34, kChatLine = 14, kChatView = 130, kChatGap = 3, kChatStep = 42;
 constexpr int kSendingId = 2000000000;   // stand-in ids of messages still being sent (above any real one)
 constexpr int kConfirmBlock = 3;                      // confirm_what_ (2 is the feed's delete)
+constexpr int kConfirmLeave = 4;                      // TAB twice in a group: leave it
 constexpr uint32_t kReportRed = 0xe5263a, kReportTint = 0xffd3d8;
 constexpr int kReportH = 114, kReportRows = 5;
 const char* const kReasons[] = {"Not from a CardputerZero", "Nudity or sexual", "Gore or shocking", "Someone who didn't agree",
@@ -1809,8 +1810,18 @@ void ImxUI::show(Scr s) {
             list_box_ = plain(page_);
             lv_obj_set_pos(list_box_, 0, 27);
             lv_obj_set_size(list_box_, 320, 122);
-            hint_line({{"OK", "Open"}, {"U", "Page"}, {"ESC", "Back"}});
+            hint_line({{"OK", "Open"}, {"N", "New group"}, {"ESC", "Back"}});
             render_chats();
+            break;
+        case Scr::GroupNew:
+            chrome("New group");
+            label(page_, group_step_ == 0 ? "Name the group (up to 24 characters)" : "Who is in it? Handles, with spaces", f_.small, kGrey, 8, 34);
+            label(page_, group_step_ == 0 ? "You can change it on the web later." : "Up to 19 people. You make the group.", f_.small, kFaint, 8, 92);
+            pill(page_, 4, 56, 312, 24, kDark, 8);
+            entry_lbl_ = label(page_, "", f_.mid, kWhite, 12, 60);
+            entry_note_ = label(page_, "", f_.small, kWhite, 8, 128);
+            hint_line({{"OK", group_step_ == 0 ? "Next" : "Make it"}, {"ESC", "Back"}});
+            render_entry();
             break;
         case Scr::Chat:
             chat_head_ = plain(page_);
@@ -2032,7 +2043,7 @@ void ImxUI::show(Scr s) {
                 const int32_t lc = cut * 3, lx = mx + c0 * 3, ly = my + c0 * 3;
                 nt_box(l, lx + 1, ly + 1, lc - 2, lc - 2, btc ? 0xF7931A : 0x000000, 4);
                 nt_text(l, self->f_.small, 0xffffff, btc ? "B" : "IMX", lx + (lc - (btc ? 8 : 24)) / 2, ly + (lc - self->f_.small->line_height) / 2);
-                const char* cap = btc ? "Bitcoin" : "zedward856-spec";
+                const char* cap = btc ? "Bitcoin" : "sl01220";
                 nt_text(l, self->f_.small, kGrey, cap, ox + static_cast<int32_t>(qx) + (qs - static_cast<int32_t>(std::strlen(cap)) * 8) / 2, oy + qy + qs + 3);
                 if (t > 0) {                           // the bio, coming in from the left
                     const int32_t bx = ox + 8 - static_cast<int32_t>((1 - t) * 180);
@@ -2064,7 +2075,7 @@ void ImxUI::render_entry() {
         std::string shown = entry_ + "_";
         const size_t cols = near ? 28 : 36;
         if (shown.size() > cols) shown = shown.substr(shown.size() - cols);
-        if (!chat_can_send_) shown = chat_blocked_ ? "You have blocked them" : chat_dead_ ? kNoV13 : "They need to follow you first";
+        if (!chat_can_send_) shown = group_id_ ? "You are not in this group" : chat_blocked_ ? "You have blocked them" : chat_dead_ ? kNoV13 : "They need to follow you first";
         else if (entry_.empty()) shown = "_";
         lv_label_set_text(entry_lbl_, shown.c_str());
         if (chat_sel_ && chat_can_send_) shown = entry_.empty() ? "Type here: DOWN" : entry_.substr(entry_.size() > 36 ? entry_.size() - 36 : 0);
@@ -2080,7 +2091,7 @@ void ImxUI::render_entry() {
     }
     std::string shown = entry_ + "_";
     if (scr_ != Scr::Caption) {
-        const size_t cols = scr_ == Scr::Handle ? 34 : 36;
+        const size_t cols = scr_ == Scr::Handle || scr_ == Scr::GroupNew ? 34 : 36;
         if (shown.size() > cols) shown = shown.substr(shown.size() - cols);
     }
     if (scr_ == Scr::Handle) shown = "@" + shown;
@@ -2616,7 +2627,7 @@ void ImxUI::on_answer(const Answer& a) {
                 const std::string dev = api_->device(), acct = j["device"].s;
                 if (!original_) { if (!acct.empty() && acct != dev) api_->set_device(acct); }
                 else if (!dev.empty() && dev != acct && j["device"].t == J::Str) api_->me_set("{\"device\":\"" + json_escape(dev) + "\"}");
-                unread_ = v13_ == 1 ? static_cast<int>(j["unread"].n) : 0;
+                unread_ = v13_ == 1 ? static_cast<int>(j["unread"].n) + static_cast<int>(j["group_unread"].n) : 0;   // v1.12: groups too
                 if (j["posts"].t == J::Num) { my_posts_ = static_cast<int>(j["posts"].n); my_followers_ = static_cast<int>(j["followers"].n); }
                 // every badge I have (drop prizes included), when the server lists them
                 if (j["owned"].t == J::Arr && !j["owned"].a.empty()) {
@@ -2646,7 +2657,7 @@ void ImxUI::on_answer(const Answer& a) {
             chats_note_.clear();
             if (a.http == 200) {
                 const J j = velvet::json_parse(a.body);
-                std::string keep = chats_sel_ < static_cast<int>(chats_.size()) ? chats_[chats_sel_].with.handle : std::string();
+                const std::string keep = chat_key(static_cast<size_t>(std::max(0, chats_sel_)));
                 chats_.clear();
                 for (const J& c : j["chats"].a) {
                     ChatRow r;
@@ -2660,14 +2671,132 @@ void ImxUI::on_answer(const Answer& a) {
                     r.unread = static_cast<int>(c["unread"].n);
                     if (!r.with.handle.empty()) chats_.push_back(r);
                 }
-                for (size_t i = 0; i < chats_.size(); ++i) if (chats_[i].with.handle == keep) chats_sel_ = static_cast<int>(i);
+                rebuild_chat_order();
+                for (size_t i = 0; i < chat_order_.size(); ++i) if (!keep.empty() && chat_key(i) == keep) chats_sel_ = static_cast<int>(i);
             } else {
                 chats_.clear();
+                rebuild_chat_order();
                 chats_note_ = v13_error(a, "Couldn't load your messages");
             }
             if (scr_ == Scr::Chats) render_chats();
             break;
         }
+        case Req::Groups: {
+            const std::string keep = chat_key(static_cast<size_t>(std::max(0, chats_sel_)));
+            groups_.clear();
+            if (a.http == 200) {
+                const J j = velvet::json_parse(a.body);
+                for (const J& g : j["groups"].a) {
+                    GroupRow r;
+                    r.id = static_cast<int>(g["id"].n);
+                    r.name = ascii(g["name"].s);
+                    r.count = static_cast<int>(g["count"].n);
+                    r.unread = static_cast<int>(g["unread"].n);
+                    if (g["last"].t == J::Obj) {
+                        r.last = ascii(g["last"]["text"].s);
+                        r.last_from = ascii(g["last"]["from"].s);
+                        r.last_mine = g["last"]["mine"].b;
+                        r.when = static_cast<long>(g["last"]["created"].n);
+                    } else {
+                        r.when = static_cast<long>(g["created"].n);
+                    }
+                    if (r.id > 0 && !r.name.empty()) groups_.push_back(r);
+                }
+            }                                                     // an older server has none: the list just shows no groups
+            rebuild_chat_order();
+            for (size_t i = 0; i < chat_order_.size(); ++i) if (!keep.empty() && chat_key(i) == keep) chats_sel_ = static_cast<int>(i);
+            if (scr_ == Scr::Chats) render_chats();
+            break;
+        }
+        case Req::GroupChat: {
+            if (scr_ != Scr::Chat || group_id_ == 0 || a.tag != std::to_string(group_id_)) break;
+            chat_loading_ = false;
+            if (a.http == 200) {
+                const J j = velvet::json_parse(a.body);
+                if (!j["name"].s.empty()) group_name_ = ascii(j["name"].s);
+                group_count_ = static_cast<int>(j["count"].n);
+                chat_can_send_ = true;
+                chat_note_.clear();
+                std::vector<int> t0, h0;
+                const int before = chat_layout(t0, h0);
+                const int newest = msgs_.empty() ? 0 : msgs_.back().id;
+                int got = 0;
+                for (const J& m : j["messages"].a) {
+                    MsgItem it;
+                    it.id = static_cast<int>(m["id"].n);
+                    it.text = ascii(m["text"].s);
+                    it.from = ascii(m["from"].s);
+                    it.mine = m["mine"].t == J::Bool ? m["mine"].b : m["from"].s == api_->handle();
+                    it.created = static_cast<long>(m["created"].n);
+                    ++got;
+                    if (add_message(it) && it.id > newest && newest > 0 && !it.mine) sound_->play(Sfx::Open);
+                }
+                if (got < 50 && (a.id > 0 || msgs_.size() <= static_cast<size_t>(got))) chat_no_more_ = true;
+                if (a.id == 0 && chat_scroll_ > 0) {
+                    std::vector<int> t1, h1;
+                    chat_scroll_ += chat_layout(t1, h1) - before;
+                }
+            } else if (a.http == 404) {                    // not in it any more (left, or taken out)
+                chat_note_ = "You are not in this group any more.";
+                chat_dead_ = true;
+                chat_can_send_ = false;
+            } else if (msgs_.empty()) {
+                chat_note_ = v13_error(a, "Couldn't load the group");
+            }
+            render_chat();
+            render_entry();
+            break;
+        }
+        case Req::GroupSend: {
+            // shown at once when sent (see Scr::Chat) with a stand-in id: swap in the real one, or take it back
+            Outgoing o;
+            if (!out_msgs_.empty()) { o = out_msgs_.front(); out_msgs_.pop_front(); }
+            const bool here = scr_ == Scr::Chat && group_id_ != 0 && a.tag == std::to_string(group_id_);
+            if (here) msgs_.erase(std::remove_if(msgs_.begin(), msgs_.end(), [&](const MsgItem& m) { return m.id == o.local_id; }), msgs_.end());
+            if (a.http == 201 || a.http == 200) {
+                const J m = velvet::json_parse(a.body);
+                MsgItem it;
+                it.id = static_cast<int>(m["id"].n);
+                it.text = ascii(m["text"].s);
+                it.from = api_->handle();
+                it.mine = true;
+                it.created = static_cast<long>(m["created"].n);
+                if (here && it.id > 0) add_message(it);
+            } else {
+                if (here && entry_.empty()) { entry_ = o.text; render_entry(); }   // the words back, to try again
+                if (a.uncertain) toast("Message may be sent.\nCheck before retrying.", 6000);
+                else toast(v13_error(a, "Message not sent"));
+            }
+            if (here) render_chat();
+            break;
+        }
+        case Req::GroupCreate:
+            if (a.http == 201 || a.http == 200) {
+                const J g = velvet::json_parse(a.body);
+                const int gid = static_cast<int>(g["id"].n);
+                if (gid > 0 && std::none_of(groups_.begin(), groups_.end(), [gid](const GroupRow& r) { return r.id == gid; })) {
+                    GroupRow r;                                   // in the list straight away, before Messages reloads
+                    r.id = gid;
+                    r.name = ascii(g["name"].s);
+                    r.count = static_cast<int>(g["count"].n);
+                    r.when = static_cast<long>(g["created"].n);
+                    if (!r.name.empty()) groups_.push_back(r);
+                }
+                if (scr_ == Scr::GroupNew && gid > 0) {
+                    entry_.clear();
+                    open_group(static_cast<int>(g["id"].n), ascii(g["name"].s), static_cast<int>(g["count"].n));
+                }
+            } else if (scr_ == Scr::GroupNew) {
+                note_ = v13_error(a, "Couldn't make the group");
+                render_entry();
+            }
+            break;
+        case Req::GroupLeave:
+            if (a.http != 200) {                                  // still in it: say so and show it again
+                toast(v13_error(a, "Couldn't leave the group"));
+                api_->groups();
+            }
+            break;
         case Req::Chat: {
             if (scr_ != Scr::Chat || a.tag != chat_with_.handle) break;
             chat_loading_ = false;
@@ -3297,12 +3426,74 @@ void ImxUI::open_chats() {
     chats_note_.clear();
     show(Scr::Chats);
     api_->chats();
+    api_->groups();
+}
+
+// ---- v1.12: group chats. The talk screen is the one for a person (Scr::Chat), with group_id_ set.
+void ImxUI::rebuild_chat_order() {
+    chat_order_.clear();
+    for (size_t i = 0; i < chats_.size(); ++i) chat_order_.push_back({false, static_cast<int>(i)});
+    for (size_t i = 0; i < groups_.size(); ++i) chat_order_.push_back({true, static_cast<int>(i)});
+    auto when = [&](const std::pair<bool, int>& p) { return p.first ? groups_[static_cast<size_t>(p.second)].when : chats_[static_cast<size_t>(p.second)].when; };
+    std::stable_sort(chat_order_.begin(), chat_order_.end(), [&](const std::pair<bool, int>& a, const std::pair<bool, int>& b) { return when(a) > when(b); });
+}
+
+std::string ImxUI::chat_key(size_t pos) const {          // who/what a row of the list is, to keep the selection when it reloads
+    if (pos >= chat_order_.size()) return std::string();
+    const auto& o = chat_order_[pos];
+    if (o.first) return o.second >= 0 && static_cast<size_t>(o.second) < groups_.size() ? "g" + std::to_string(groups_[static_cast<size_t>(o.second)].id) : std::string();
+    return o.second >= 0 && static_cast<size_t>(o.second) < chats_.size() ? chats_[static_cast<size_t>(o.second)].with.handle : std::string();
+}
+
+std::string ImxUI::shown_text(const MsgItem& m) const {   // in a group, what others say starts with their name
+    return group_id_ && !m.mine && !m.from.empty() ? m.from + ": " + m.text : m.text;
+}
+
+void ImxUI::open_group(int id, const std::string& name, int count) {
+    group_id_ = id;
+    group_name_ = name;
+    group_count_ = count;
+    chat_with_ = Person();
+    chat_back_ = Scr::Chats;
+    msgs_.clear();
+    entry_.clear();
+    reaction_mode_ = false; reaction_target_ = 0; chat_sel_ = 0;
+    chat_scroll_ = 0;
+    chat_can_send_ = true;
+    chat_blocked_ = chat_no_more_ = chat_dead_ = false;
+    chat_loading_ = true;
+    chat_note_.clear();
+    confirm_until_ = 0;
+    show(Scr::Chat);
+    api_->group_chat(id, 0);
+    chat_poll_at_ = lv_tick_get();
+}
+
+void ImxUI::leave_group_key() {                           // TAB twice within 3 s
+    if (lv_tick_get() < confirm_until_ && confirm_what_ == kConfirmLeave) {
+        confirm_until_ = 0;
+        api_->group_leave(group_id_);
+        // the list drops the group at once (the server's answer only matters if it fails), and the
+        // "TAB again" note is replaced instead of lingering over Messages
+        const int gone = group_id_;
+        groups_.erase(std::remove_if(groups_.begin(), groups_.end(), [gone](const GroupRow& r) { return r.id == gone; }), groups_.end());
+        entry_.clear();
+        group_id_ = 0;
+        chats_sel_ = 0;
+        open_chats();
+        toast("You left the group");
+    } else {
+        confirm_what_ = kConfirmLeave;
+        confirm_until_ = lv_tick_get() + 3000;
+        toast("TAB again to leave\nthis group", 3000);
+    }
 }
 
 void ImxUI::render_chats() {
     if (!list_box_) return;
     lv_obj_clean(list_box_);
-    const int n = static_cast<int>(chats_.size());
+    rebuild_chat_order();                             // the people and the groups, newest first
+    const int n = static_cast<int>(chat_order_.size());
     if (n == 0) {
         if (chats_loading_) { label(list_box_, "Loading...", f_.small, kGrey, 12, 6); return; }
         if (!chats_note_.empty()) {
@@ -3313,31 +3504,47 @@ void ImxUI::render_chats() {
         label(list_box_, "No messages yet.", f_.small, kWhite, 12, 6);
         label(list_box_, "To write to someone, open their", f_.small, kGrey, 12, 30);
         label(list_box_, "page (U on a photo, or Find people)", f_.small, kGrey, 12, 46);
-        label(list_box_, "and choose Message.", f_.small, kGrey, 12, 62);
+        label(list_box_, "and choose Message. N starts a group.", f_.small, kGrey, 12, 62);
         return;
     }
     chats_sel_ = std::max(0, std::min(n - 1, chats_sel_));
     const int rows = 4, top = std::max(0, std::min(n - rows, chats_sel_ - 1));
     for (int i = 0; i < rows && top + i < n; ++i) {
-        const ChatRow& r = chats_[top + i];
+        const auto& o = chat_order_[static_cast<size_t>(top + i)];
         const bool sel = top + i == chats_sel_;
         const int32_t y = i * 30;
         pill(list_box_, 4, y, 312, 29, sel ? kWhite : kDark, 8);
-        lv_obj_t* nm = name_obj(list_box_, "@" + r.with.handle, f_.small, r.with.style, sel ? kInk : kWhite, 12, y + 1);
-        tags_row(list_box_, r.with.tags, 12 + name_width(nm) + 6, y + 3, r.with.fx);
-        lv_obj_t* when = label(list_box_, ago(r.when).c_str(), f_.small, sel ? kInk : kGrey, 0, y + 1);
+        std::string when_text, last;
+        int unread = 0;
+        if (o.first) {                                // a group: its name, how many people, and the last line
+            const GroupRow& g = groups_[static_cast<size_t>(o.second)];
+            lv_obj_t* nm = label(list_box_, fit(g.name, 20).c_str(), f_.small, sel ? kInk : kWhite, 12, y + 1);
+            char cnt[16];
+            std::snprintf(cnt, sizeof cnt, "%d people", g.count);
+            label(list_box_, cnt, f_.small, sel ? kInk : kGrey, 12 + text_width(nm) + 8, y + 1);
+            when_text = ago(g.when);
+            unread = g.unread;
+            last = g.last.empty() ? std::string("No messages yet") : (g.last_mine ? std::string("You: ") : g.last_from + ": ") + g.last;
+        } else {
+            const ChatRow& r = chats_[static_cast<size_t>(o.second)];
+            lv_obj_t* nm = name_obj(list_box_, "@" + r.with.handle, f_.small, r.with.style, sel ? kInk : kWhite, 12, y + 1);
+            tags_row(list_box_, r.with.tags, 12 + name_width(nm) + 6, y + 3, r.with.fx);
+            when_text = ago(r.when);
+            unread = r.unread;
+            last = (r.last_mine ? "You: " : "") + r.last;
+        }
+        lv_obj_t* when = label(list_box_, when_text.c_str(), f_.small, sel ? kInk : kGrey, 0, y + 1);
         lv_obj_set_x(when, 316 - 8 - text_width(when));
         int32_t room = 36;
-        if (r.unread > 0) {                           // the unread mark: how many, on a block of the other colour
+        if (unread > 0) {                             // the unread mark: how many, on a block of the other colour
             char b[12];
-            std::snprintf(b, sizeof b, "%d", std::min(r.unread, 99));
+            std::snprintf(b, sizeof b, "%d", std::min(unread, 99));
             lv_obj_t* u = text_pill(list_box_, b, f_.small, sel ? kInk : kWhite, sel ? kWhite : kInk, 0, y + 14, 14, 5);
             lv_obj_update_layout(u);
             lv_obj_set_x(u, 316 - 6 - lv_obj_get_width(u));
             room = 36 - (lv_obj_get_width(u) + 8 + 7) / 8;
         }
-        const std::string last = (r.last_mine ? "You: " : "") + r.last;
-        label(list_box_, fit(last, static_cast<size_t>(room)).c_str(), f_.small, r.unread > 0 ? (sel ? kInk : kWhite) : (sel ? kInk : kGrey), 12, y + 14);
+        label(list_box_, fit(last, static_cast<size_t>(room)).c_str(), f_.small, unread > 0 ? (sel ? kInk : kWhite) : (sel ? kInk : kGrey), 12, y + 14);
     }
     if (n > rows) {
         const int32_t track = rows * 30, th = std::max<int32_t>(10, track * rows / n);
@@ -3346,6 +3553,7 @@ void ImxUI::render_chats() {
 }
 
 void ImxUI::open_chat(const Person& who, Scr back) {
+    group_id_ = 0;
     chat_with_ = who;
     chat_back_ = back;
     msgs_.clear();
@@ -3375,6 +3583,7 @@ void ImxUI::chat_show_selected() {
 }
 
 void ImxUI::sync_reactions() {
+    if (group_id_) return;                     // groups have no reactions
     if (scr_ != Scr::Chat) return;
     std::string ids;
     int count = 0;
@@ -3398,7 +3607,7 @@ bool ImxUI::add_message(const MsgItem& m) {   // kept in id order (messages bein
 int ImxUI::chat_layout(std::vector<int>& top, std::vector<int>& height) const {
     int y = 0;
     for (const auto& m : msgs_) {
-        const int lines = std::max(1, static_cast<int>(wrap(m.text, kChatCols).size()));
+        const int lines = std::max(1, static_cast<int>(wrap(shown_text(m), kChatCols).size()));
         top.push_back(y);
         height.push_back(lines * kChatLine + 4 + ((!m.my_reaction.empty() || !m.their_reaction.empty()) ? kChatLine + 4 : 0));
         y += height.back() + kChatGap;
@@ -3424,8 +3633,13 @@ void ImxUI::render_chat() {
     lv_obj_clean(chat_head_);
     lv_obj_clean(chat_box_);
     const bool confirming = report_open_ && report_kind_ == 2;
-    lv_obj_t* nm = name_obj(chat_head_, "@" + chat_with_.handle, f_.small, chat_with_.style, kWhite, 8, 2);
-    {
+    if (group_id_) {                                        // a group: its name and how many people
+        char cnt[24];
+        std::snprintf(cnt, sizeof cnt, "  %d people", group_count_);
+        lv_obj_t* gn = label(chat_head_, fit(group_name_, 14).c_str(), f_.small, kWhite, 8, 2);
+        label(chat_head_, cnt, f_.small, kGrey, 8 + text_width(gn), 2);
+    } else {
+        lv_obj_t* nm = name_obj(chat_head_, "@" + chat_with_.handle, f_.small, chat_with_.style, kWhite, 8, 2);
         std::vector<std::string> two(chat_with_.tags.begin(), chat_with_.tags.begin() + std::min<size_t>(3, chat_with_.tags.size()));
         tags_row(chat_head_, two, 8 + name_width(nm) + 6, 4, chat_with_.fx);
     }
@@ -3434,7 +3648,8 @@ void ImxUI::render_chat() {
     {
         const MsgItem* sel = nullptr;
         for (const auto& m : msgs_) if (m.id == chat_sel_) sel = &m;
-        const char* hint = reaction_mode_ ? "OK react  ESC close"
+        const char* hint = group_id_ ? (sel ? "ESC back" : "TAB leave")
+                         : reaction_mode_ ? "OK react  ESC close"
                          : sel ? (sel->mine ? "OK react  ESC back" : "OK react  TAB report")
                          : msgs_.empty() ? "" : "UP pick a message";
         lv_obj_t* h = label(chat_head_, hint, f_.small, kFaint, 0, 2);
@@ -3457,7 +3672,7 @@ void ImxUI::render_chat() {
         const int y = top[i] + shift;
         if (y >= kChatView || y + height[i] <= 0) continue;
         const MsgItem& m = msgs_[i];
-        const auto lines = wrap(m.text, kChatCols);
+        const auto lines = wrap(shown_text(m), kChatCols);
         size_t longest = 1;
         for (const auto& l : lines) longest = std::max(longest, l.size());
         // reactions: their emoji, then yours (marked by a small dot under it)
@@ -4111,14 +4326,49 @@ bool ImxUI::handle_key(uint32_t key, bool long_pressed) {
             else if (key == 'p' || key == 'P' || key == ' ' || is_left(key) || is_right(key)) { mycode_phone_ = !mycode_phone_; sound_->play(Sfx::Move); show(Scr::MyCode); }
             break;
         case Scr::Chats: {
-            const int n = static_cast<int>(chats_.size());
+            const int n = static_cast<int>(chat_order_.size());
+            if (n > 0) chats_sel_ = std::max(0, std::min(n - 1, chats_sel_));
+            const bool group = n > 0 && chat_order_[static_cast<size_t>(chats_sel_)].first;
+            const int at = n > 0 ? chat_order_[static_cast<size_t>(chats_sel_)].second : 0;
             if (key == LV_KEY_ESC) show(Scr::Menu);
             else if (is_up(key) && n) { chats_sel_ = (chats_sel_ + n - 1) % n; sound_->play(Sfx::Move); render_chats(); }
             else if (is_down(key) && n) { chats_sel_ = (chats_sel_ + 1) % n; sound_->play(Sfx::Move); render_chats(); }
-            else if (is_enter(key) && n) open_chat(chats_[chats_sel_].with, Scr::Chats);
-            else if ((key == 'u' || key == 'U') && n) open_profile(chats_[chats_sel_].with, Scr::Chats);
+            else if (is_enter(key) && n && group) open_group(groups_[static_cast<size_t>(at)].id, groups_[static_cast<size_t>(at)].name, groups_[static_cast<size_t>(at)].count);
+            else if (is_enter(key) && n) open_chat(chats_[static_cast<size_t>(at)].with, Scr::Chats);
+            else if ((key == 'u' || key == 'U') && n && !group) open_profile(chats_[static_cast<size_t>(at)].with, Scr::Chats);
+            else if (key == 'n' || key == 'N') {                      // v1.12: a new group
+                group_step_ = 0;
+                group_name_.clear();
+                entry_.clear();
+                note_.clear();
+                show(Scr::GroupNew);
+            }
             break;
         }
+        case Scr::GroupNew:
+            if (key == LV_KEY_ESC) {
+                note_.clear();
+                if (group_step_ == 1) { group_step_ = 0; entry_ = group_name_; show(Scr::GroupNew); }
+                else { entry_.clear(); open_chats(); }
+            } else if (is_enter(key)) {
+                if (group_step_ == 0) {
+                    if (entry_.find_first_not_of(' ') == std::string::npos) { note_ = "Give it a name"; render_entry(); }
+                    else { group_name_ = entry_; entry_.clear(); note_.clear(); group_step_ = 1; show(Scr::GroupNew); }
+                } else if (!api_->busy(Req::GroupCreate)) {
+                    std::vector<std::string> who;                      // handles, split at spaces and commas; @ and capitals don't matter
+                    std::string cur;
+                    for (size_t i = 0; i <= entry_.size(); ++i) {
+                        const char c = i < entry_.size() ? entry_[i] : ' ';
+                        if (c == ' ' || c == ',' || c == ';') { if (!cur.empty()) who.push_back(cur); cur.clear(); }
+                        else if (c != '@') cur += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                    }
+                    if (who.empty()) { note_ = "Add at least one person"; render_entry(); }
+                    else { note_ = "Making the group..."; render_entry(); api_->group_create(group_name_, who); }
+                }
+            } else {
+                text_key(key, group_step_ == 0 ? 24 : 200);
+            }
+            break;
         case Scr::Chat:
             // The typing box is the default. UP / DOWN walk through the messages (DOWN past the newest
             // is the box again); OK on a message opens the emoji popup, TAB reports one of theirs.
@@ -4147,7 +4397,8 @@ bool ImxUI::handle_key(uint32_t key, bool long_pressed) {
                 else if (key == LV_KEY_ESC) { chat_sel_ = 0; chat_scroll_ = 0; render_chat(); render_entry(); break; }
                 else if (key == LV_KEY_UP) {
                     if (index > 0) { chat_sel_ = msgs_[index - 1].id; sound_->play(Sfx::Move); }
-                    else if (!chat_no_more_ && !api_->busy(Req::Chat)) api_->chat(chat_with_.handle, msgs_.front().id);   // older ones
+                    else if (!chat_no_more_ && group_id_ && !api_->busy(Req::GroupChat)) api_->group_chat(group_id_, msgs_.front().id);
+                    else if (!chat_no_more_ && !group_id_ && !api_->busy(Req::Chat)) api_->chat(chat_with_.handle, msgs_.front().id);   // older ones
                     chat_show_selected(); render_chat();
                     break;
                 }
@@ -4160,6 +4411,7 @@ bool ImxUI::handle_key(uint32_t key, bool long_pressed) {
                     chat_show_selected(); render_chat(); render_entry();
                     break;
                 }
+                else if (is_enter(key) && group_id_) break;                  // no reactions in a group
                 else if (is_enter(key)) {
                     reaction_target_ = chat_sel_;
                     reaction_choice_ = 0;
@@ -4169,6 +4421,7 @@ bool ImxUI::handle_key(uint32_t key, bool long_pressed) {
                     render_chat();
                     break;
                 }
+                else if (is_tab(key) && group_id_) { leave_group_key(); break; }
                 else if (is_tab(key)) {
                     if (msgs_[index].mine) toast("That one is yours");
                     else open_report(2, chat_sel_, "\"" + msgs_[index].text);
@@ -4187,6 +4440,7 @@ bool ImxUI::handle_key(uint32_t key, bool long_pressed) {
                 if (chat_sel_) { sound_->play(Sfx::Move); chat_show_selected(); render_chat(); render_entry(); }
             }
             else if (key == LV_KEY_DOWN) {}
+            else if (is_tab(key) && group_id_) leave_group_key();
             else if (is_tab(key)) {
                 const int id = chat_report_target();
                 std::string said;                      // the panel names the message by how it starts
@@ -4195,7 +4449,7 @@ bool ImxUI::handle_key(uint32_t key, bool long_pressed) {
                 else toast("Nothing of theirs here to report");
             }
             else if (is_enter(key)) {
-                if (!chat_can_send_) toast(chat_blocked_ ? "You blocked them" : chat_dead_ ? kNoV13 : "They need to follow you first");
+                if (!chat_can_send_) toast(group_id_ ? "You are not in this group" : chat_blocked_ ? "You blocked them" : chat_dead_ ? kNoV13 : "They need to follow you first");
                 else if (entry_.find_first_not_of(' ') != std::string::npos) {
                     // shown as sent straight away, last in the talk; the send lane does the rest
                     MsgItem it;
@@ -4204,8 +4458,9 @@ bool ImxUI::handle_key(uint32_t key, bool long_pressed) {
                     it.mine = true;
                     it.created = static_cast<long>(std::time(nullptr));
                     add_message(it);
-                    out_msgs_.push_back({0, chat_with_.handle, it.id, entry_});
-                    api_->send_message(chat_with_.handle, entry_);
+                    out_msgs_.push_back({group_id_, chat_with_.handle, it.id, entry_});
+                    if (group_id_) api_->group_send(group_id_, entry_);
+                    else api_->send_message(chat_with_.handle, entry_);
                     entry_.clear();
                     chat_scroll_ = 0;
                     render_chat();
@@ -4563,9 +4818,11 @@ void ImxUI::tick_cb(lv_timer_t* t) {
         self->render_profile();
     }
     // an open chat asks for news every 5 s (never two requests at once)
-    if (self->scr_ == Scr::Chat && !self->chat_dead_ && lv_tick_elaps(self->chat_poll_at_) >= 5000 && !self->api_->busy(Req::Chat)) {
+    if (self->scr_ == Scr::Chat && !self->chat_dead_ && lv_tick_elaps(self->chat_poll_at_) >= 5000 &&
+        !self->api_->busy(self->group_id_ ? Req::GroupChat : Req::Chat)) {
         self->chat_poll_at_ = lv_tick_get();
-        self->api_->chat(self->chat_with_.handle, 0);
+        if (self->group_id_) self->api_->group_chat(self->group_id_, 0);
+        else self->api_->chat(self->chat_with_.handle, 0);
     }
     if (self->scr_ == Scr::Scan && self->cam_ && self->cam_img_ && self->cam_msg_) {
         if (self->cam_->frame(self->cam_frame_) && self->cam_buf_) {

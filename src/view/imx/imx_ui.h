@@ -31,7 +31,7 @@ public:
 
 private:
     enum class Scr { Welcome, Rules, Handle, Feed, Grid, Zoom, Comments, Camera, Review, Caption, Menu, Server, Key, About, Model, People, Profile, Style, Share, Colour, Code, Splash, Egg, Badges,
-                     Scan, Approve, SignIn, KeyIn, MyCode, Chats, Chat, Edit, Fx, Drop, Streak, FollowList };
+                     Scan, Approve, SignIn, KeyIn, MyCode, Chats, Chat, Edit, Fx, Drop, Streak, FollowList, GroupNew };
     struct PostItem {
         int id{0};
         std::string handle, caption, status;
@@ -69,8 +69,10 @@ private:
     void open_follow_list(const std::string& kind);
     void load_follow_list();
     void render_follow_list();
-    struct MsgItem { int id{0}; std::string text, my_reaction, their_reaction; bool mine{false}; long created{0}; };
+    struct MsgItem { int id{0}; std::string text, my_reaction, their_reaction, from; bool mine{false}; long created{0}; };   // from: a group message's sender
     struct ChatRow { Person with; std::string last; bool last_mine{false}; long when{0}; int unread{0}; };
+    // v1.12: a group in the Messages list
+    struct GroupRow { int id{0}; std::string name, last, last_from; bool last_mine{false}; long when{0}; int unread{0}, count{0}; };
 
     void show(Scr s);
     void chrome(const char* title);
@@ -308,6 +310,16 @@ private:
     std::string people_q_;            // the search to come back to
     void open_profile(const Person& who, Scr back);
     void leave_profile();
+    std::vector<GroupRow> groups_;
+    std::vector<std::pair<bool, int>> chat_order_;   // the Messages list, newest first: (is a group, index into groups_ or chats_)
+    int group_id_{0};                 // the chat on screen is this group (0: a talk with one person)
+    std::string group_name_;          // its name; also the name being typed on the New group screen
+    int group_count_{0}, group_step_{0};   // people in it; New group: 0 asking the name, 1 the people
+    void rebuild_chat_order();
+    std::string chat_key(size_t pos) const;
+    std::string shown_text(const MsgItem& m) const;
+    void open_group(int id, const std::string& name, int count);
+    void leave_group_key();
     std::vector<ChatRow> chats_;
     int chats_sel_{0};
     bool chats_loading_{false};
